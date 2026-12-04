@@ -44,8 +44,11 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
 - An eSCL/AirScan scanner reachable over plain HTTP.
 - A 128 KiB stack (set in both the program and supplied Workbench icon).
 
-HTTPS-only `_uscans._tcp` devices are not supported yet because the client
-does not use AmiSSL.
+Scanners that redirect plain-HTTP eSCL to HTTPS (some Epsons, which then
+showed "error 301") are followed over HTTPS when AmiSSL 5 is installed; the
+scanner's self-signed certificate is not verified. AmiSSL is only opened for
+such a scanner. Discovering HTTPS-only `_uscans._tcp` services is not
+supported yet.
 
 ## Quick start
 

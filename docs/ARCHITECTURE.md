@@ -106,7 +106,8 @@ and target/emulator testing.
 
 ## Current limitations
 
-- Plain HTTP only; no AmiSSL/HTTPS.
+- HTTPS only by following a scanner's redirect to itself (AmiSSL, opened on
+  demand, certificate not verified); `_uscans` discovery not yet.
 - One page per operation; no ADF continuation loop or duplex.
 - No scan cancellation.
 - IPv4 literals only for manual Query.

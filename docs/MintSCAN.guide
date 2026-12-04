@@ -56,8 +56,9 @@ MintSCAN requests a 128 KiB stack. Use the supplied MintScan.info when
 starting from Workbench. Scanned image data is streamed directly to the
 destination file rather than being held completely in memory.
 
-HTTPS-only _uscans devices are not supported in 1.1.1 because AmiSSL has
-not yet been connected to the eSCL client.
+A scanner that redirects to HTTPS (some Epsons) is followed over HTTPS
+when AmiSSL 5 is installed. HTTPS-only _uscans devices are not yet found
+by Discover.
 
 @{"Back to contents" LINK Main}
 @endnode
@@ -190,7 +191,7 @@ Wi-Fi scanner receives one additional connection attempt.
 @node Limitations "Known limitations"
 @{b}Known limitations in 1.1.1@{ub}
 
-  * Plain HTTP eSCL only; no HTTPS/AmiSSL yet.
+  * HTTPS only via a scanner's own redirect, and needs AmiSSL 5.
   * One page per scan; no multi-page ADF loop or duplex.
   * Source, format and page-size choices are fixed lists.
   * Capability XML is deliberately parsed lightly rather than with a full
