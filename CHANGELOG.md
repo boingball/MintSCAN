@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-04
 
 - HTTPS eSCL: a scanner that answers plain HTTP with a redirect to HTTPS
   on itself (Epson XP models gave "error 301") is now followed. MintSCAN
