@@ -73,7 +73,7 @@ static const char USED min_stack[] = "$STACK:131072";
 #define GAD_STATUS_DISPLAY   16
 #define GAD_BROWSE_BUTTON    17
 
-#define MINTSCAN_VERSION "1.1.1"
+#define MINTSCAN_VERSION "1.2.0"
 static const char USED version_tag[] = "$VER: MintScan 1.1.1 (10.10.2026)";
 
 /* Saved scanner profiles: ENV(ARC):MintSCAN/Unit0 .. Unit(MAX_UNITS-1),
@@ -1089,7 +1089,7 @@ static int tls_ready(void) {
         printf("This scanner needs HTTPS: install AmiSSL 5 (amisslmaster.library).\n");
         return 0;
     }
-    if (OpenAmiSSLTags(AMISSL_CURRENT_VERSION,
+    if (OpenAmiSSLTags(AMISSL_V3xx, /* any AmiSSL 5.x (5.1+), not just the SDK's latest */
                        AmiSSL_UsesOpenSSLStructs, TRUE,
                        AmiSSL_GetAmiSSLBase, (ULONG)&AmiSSLBase,
                        AmiSSL_GetAmiSSLExtBase, (ULONG)&AmiSSLExtBase,

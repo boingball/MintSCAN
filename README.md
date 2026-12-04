@@ -16,9 +16,9 @@ Amiga. It is the scanning companion to
 [MintPRINT](https://github.com/boingball/MintPRINT): no PC scan server,
 vendor-specific Amiga driver, or system modification is required.
 
-## Version 1.1.1
+## Version 1.2.0
 
-Version 1.1.1 improves scanner discovery display and tightens the status/output panel layout.
+Version 1.2.0 follows scanners that redirect to HTTPS (Epson XP models that showed "error 301"), using AmiSSL 5 when installed. 1.1.1 improved scanner discovery display and tightened the status/output panel layout.
 
 The previous 1.1.0 release added and hardened:
 
