@@ -31,6 +31,14 @@ typedef long ssize_t;
 #include <sys/ioctl.h> /* FIONBIO - connect_with_timeout() */
 #include <errno.h>     /* EINPROGRESS/EWOULDBLOCK - connect_with_timeout() */
 
+/* HTTPS eSCL (some Epsons answer plain HTTP with a 301 to https://):
+   AmiSSL, opened only when a scanner asks for it, so plain-HTTP setups
+   never need it installed. */
+#include <proto/amisslmaster.h>
+#include <proto/amissl.h>
+#include <libraries/amisslmaster.h>
+#include <libraries/amissl.h>
+#include <amissl/amissl.h>
 #include "http_response.h"
 #include "mdns_endpoint.h"
 #include "escl_format.h"
@@ -110,6 +118,7 @@ static STRPTR *unit_dropdown_labels = NULL;
    or from a saved profile loaded at startup before any Discover click. */
 static char scanner_host[64] = "";
 static int  scanner_port = 80;
+static int  scanner_tls = 0;   /* 1: eSCL over HTTPS (TLS=1 in the Unit file) */
 static char scanner_root[128] = "/eSCL";
 static char scanner_make_model[96] = "";
 static BOOL have_capabilities = FALSE;
@@ -414,6 +423,7 @@ static BOOL write_config_file(CONST_STRPTR filename, int idx) {
     FPuts(file, (STRPTR)line);
     snprintf(line, sizeof(line), "PORT=%d\n", scanner_port);
     FPuts(file, (STRPTR)line);
+    if (scanner_tls) FPuts(file, (STRPTR)"TLS=1\n");
     snprintf(line, sizeof(line), "ROOT=%s\n", scanner_root);
     FPuts(file, (STRPTR)line);
     snprintf(line, sizeof(line), "MODEL=%s\n", scanner_make_model);
@@ -462,6 +472,7 @@ static BOOL save_config(void) {
 static void reset_unit_defaults(void) {
     scanner_host[0] = '\0';
     scanner_port = 80;
+    scanner_tls = 0;
     strncpy(scanner_root, "/eSCL", sizeof(scanner_root) - 1);
     scanner_root[sizeof(scanner_root) - 1] = '\0';
     scanner_make_model[0] = '\0';
@@ -508,6 +519,8 @@ static BOOL load_unit_config(int idx) {
         } else if (strncmp(line, "PORT=", 5) == 0) {
             int p = atoi(line + 5);
             if (p >= 1 && p <= 65535) scanner_port = p;
+        } else if (strncmp(line, "TLS=", 4) == 0) {
+            scanner_tls = atoi(line + 4) != 0;
         } else if (strncmp(line, "ROOT=", 5) == 0) {
             if (line[5]) {
                 strncpy(scanner_root, line + 5, sizeof(scanner_root) - 1);
@@ -1054,6 +1067,85 @@ static int add_or_select_manual_ip(const char *host, int port) {
  * for the streaming-to-file variant used for the scanned image itself.
  * ----------------------------------------------------------------- */
 
+/* ---- TLS (AmiSSL) ------------------------------------------------
+   One connection is open at a time (the GUI is single-threaded), so the
+   TLS session rides beside its socket in tls_fd/tls_ssl: recv_timeout,
+   send_timeout and http_close go through it when the socket matches.
+   Scanners carry self-signed certificates for their own IP, so the
+   certificate is not verified - the same trust as the plain-HTTP path. */
+struct Library *AmiSSLMasterBase = NULL;
+struct Library *AmiSSLBase = NULL;
+struct Library *AmiSSLExtBase = NULL;
+static int tls_state = 0;          /* 0 not tried, 1 ready, -1 unavailable */
+static SSL_CTX *tls_ctx = NULL;
+static SSL *tls_ssl = NULL;
+static int tls_fd = -1;
+
+static int tls_ready(void) {
+    if (tls_state) return tls_state > 0;
+    tls_state = -1;
+    AmiSSLMasterBase = OpenLibrary((CONST_STRPTR)"amisslmaster.library", AMISSLMASTER_MIN_VERSION);
+    if (!AmiSSLMasterBase) {
+        printf("This scanner needs HTTPS: install AmiSSL 5 (amisslmaster.library).\n");
+        return 0;
+    }
+    if (OpenAmiSSLTags(AMISSL_CURRENT_VERSION,
+                       AmiSSL_UsesOpenSSLStructs, TRUE,
+                       AmiSSL_GetAmiSSLBase, (ULONG)&AmiSSLBase,
+                       AmiSSL_GetAmiSSLExtBase, (ULONG)&AmiSSLExtBase,
+                       AmiSSL_SocketBase, (ULONG)SocketBase,
+                       AmiSSL_ErrNoPtr, (ULONG)&errno,
+                       TAG_DONE) != 0) {
+        printf("This scanner needs HTTPS: AmiSSL would not open (update AmiSSL).\n");
+        CloseLibrary(AmiSSLMasterBase);
+        AmiSSLMasterBase = NULL;
+        return 0;
+    }
+    tls_ctx = SSL_CTX_new(TLS_client_method());
+    if (!tls_ctx) {
+        printf("AmiSSL: could not create a TLS context.\n");
+        return 0;
+    }
+    SSL_CTX_set_verify(tls_ctx, SSL_VERIFY_NONE, NULL);
+    tls_state = 1;
+    return 1;
+}
+
+static void tls_shutdown_library(void) {
+    if (tls_ctx) { SSL_CTX_free(tls_ctx); tls_ctx = NULL; }
+    if (AmiSSLBase) { CloseAmiSSL(); AmiSSLBase = NULL; AmiSSLExtBase = NULL; }
+    if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }
+    tls_state = 0;
+}
+
+/* Handshake on a connected socket. 0 on success. */
+static int tls_attach(int sockfd, const char *ip) {
+    if (!tls_ready()) return -1;
+    tls_ssl = SSL_new(tls_ctx);
+    if (!tls_ssl) return -1;
+    SSL_set_fd(tls_ssl, sockfd);
+    SSL_set_tlsext_host_name(tls_ssl, ip);
+    if (SSL_connect(tls_ssl) != 1) {
+        printf("HTTPS handshake with %s failed.\n", ip);
+        SSL_free(tls_ssl);
+        tls_ssl = NULL;
+        return -1;
+    }
+    tls_fd = sockfd;
+    return 0;
+}
+
+/* Closes a scanner connection, TLS session first. */
+static void http_close(int sockfd) {
+    if (tls_ssl && sockfd == tls_fd) {
+        SSL_shutdown(tls_ssl);
+        SSL_free(tls_ssl);
+        tls_ssl = NULL;
+        tls_fd = -1;
+    }
+    CloseSocket(sockfd);
+}
+
 /* connect() bounded by an explicit non-blocking connect + WaitSelect
    rather than however long the stack's own blocking connect() feels
    like taking - same technique as MintPRINT's mp_connect_with_timeout.
@@ -1160,6 +1252,10 @@ static int http_connect_once(const char *ip, int port) {
 static int http_connect(const char *ip, int port) {
     int sockfd = http_connect_once(ip, port);
     if (sockfd < 0) sockfd = http_connect_once(ip, port);
+    if (sockfd >= 0 && scanner_tls && tls_attach(sockfd, ip) != 0) {
+        CloseSocket(sockfd);
+        return -1;
+    }
     return sockfd;
 }
 
@@ -1177,12 +1273,20 @@ static ssize_t recv_timeout(int sockfd, char *buf, int len, int timeout_secs) {
     long ready;
 
     drain_gui_events();
+    /* TLS may already hold decrypted bytes the socket no longer shows */
+    if (tls_ssl && sockfd == tls_fd && SSL_pending(tls_ssl) > 0)
+        return SSL_read(tls_ssl, buf, len);
     FD_ZERO(&readfds);
     FD_SET(sockfd, &readfds);
     tv.tv_sec = timeout_secs;
     tv.tv_usec = 0;
     ready = WaitSelect(sockfd + 1, &readfds, NULL, NULL, &tv, NULL);
     if (ready <= 0) return -1;
+    if (tls_ssl && sockfd == tls_fd) {
+        int n = SSL_read(tls_ssl, buf, len);
+        if (n > 0) return n;
+        return SSL_get_error(tls_ssl, n) == SSL_ERROR_ZERO_RETURN ? 0 : -1;
+    }
     return recv(sockfd, buf, len, 0);
 }
 
@@ -1213,7 +1317,10 @@ static ssize_t send_timeout(int sockfd, const char *buf, int len, int timeout_se
         ready = WaitSelect(sockfd + 1, NULL, &writefds, NULL, &tv, NULL);
         if (ready <= 0) return -1;
 
-        sent = send(sockfd, (char *)(buf + total), len - total, 0);
+        if (tls_ssl && sockfd == tls_fd)
+            sent = SSL_write(tls_ssl, buf + total, len - total);
+        else
+            sent = send(sockfd, (char *)(buf + total), len - total, 0);
         if (sent <= 0) return -1;
         total += (int)sent;
     }
@@ -1249,6 +1356,8 @@ static void build_escl_path(const char *suffix, char *out, int out_size) {
 
 /* GET request. On success returns the final HTTP status code and leaves
    a complete, decoded response body in response[]. */
+static char http_location[256]; /* Location of http_get's last 3xx */
+
 static int http_get(const char *ip, int port, const char *path,
                     char *response, int maxlen) {
     int sockfd;
@@ -1270,7 +1379,7 @@ static int http_get(const char *ip, int port, const char *path,
              "GET %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n",
              path, ip, port);
     if (send_timeout(sockfd, header, (int)strlen(header), 8) < 0) {
-        CloseSocket(sockfd);
+        http_close(sockfd);
         return -1;
     }
 
@@ -1285,7 +1394,7 @@ static int http_get(const char *ip, int port, const char *path,
             break;
         }
     }
-    CloseSocket(sockfd);
+    http_close(sockfd);
 
     if (total == 0) return -1;
     complete = ms_http_final_body(response, total, &status,
@@ -1311,8 +1420,63 @@ static int http_get(const char *ip, int port, const char *path,
             return -1;
     }
 
+    if (status >= 301 && status <= 308) {
+        int hs = 0, hb;
+        for (;;) {
+            hb = ms_http_find_body(response, total, hs);
+            if (hb < 0 || ms_http_status(response, total, hs) >= 200) break;
+            hs = hb;
+        }
+        if (hb >= 0)
+            ms_http_copy_header(response, hs, hb, "Location",
+                                http_location, (int)sizeof(http_location));
+    }
     memmove(response, response + body_off, (size_t)body_len);
     response[body_len] = '\0';
+    return status;
+}
+
+/* A redirect from the scanner to itself (an Epson sends plain-HTTP eSCL
+   to https://<ip>:443/eSCL/...): switch this scanner to that scheme and
+   port - saved with the Unit - and return the new path. 0 when the
+   Location is not one we follow. */
+static int follow_scanner_redirect(const char *ip, char *path_out, int path_size) {
+    const char *p = http_location, *slash, *colon;
+    int tls, port, hostlen;
+
+    if (strncmp(p, "https://", 8) == 0) { tls = 1; port = 443; p += 8; }
+    else if (strncmp(p, "http://", 7) == 0) { tls = 0; port = 80; p += 7; }
+    else return 0;
+    slash = strchr(p, '/');
+    if (!slash) slash = p + strlen(p);
+    colon = memchr(p, ':', (size_t)(slash - p));
+    hostlen = (int)((colon ? colon : slash) - p);
+    if (hostlen != (int)strlen(ip) || strncmp(p, ip, (size_t)hostlen) != 0) {
+        printf("Scanner redirected to another host (%s) - not followed.\n", http_location);
+        return 0;
+    }
+    if (colon) port = atoi(colon + 1);
+    if (port < 1 || port > 65535) return 0;
+    if (tls == scanner_tls && port == scanner_port) return 0;
+    printf("Scanner moved to %s port %d.\n", tls ? "HTTPS" : "HTTP", port);
+    scanner_tls = tls;
+    scanner_port = port;
+    strncpy(path_out, *slash ? slash : "/", path_size - 1);
+    path_out[path_size - 1] = '\0';
+    return 1;
+}
+
+/* http_get, following one redirect of the scanner to itself. */
+static int http_get_follow(const char *ip, int port, const char *path,
+                           char *response, int maxlen) {
+    char moved[192];
+    int status;
+
+    http_location[0] = '\0';
+    status = http_get(ip, port, path, response, maxlen);
+    if (status >= 301 && status <= 308 &&
+        follow_scanner_redirect(ip, moved, (int)sizeof(moved)))
+        status = http_get(ip, scanner_port, moved, response, maxlen);
     return status;
 }
 
@@ -1342,7 +1506,7 @@ static int http_post_xml(const char *ip, int port, const char *path,
 
     if (send_timeout(sockfd, header, (int)strlen(header), 8) < 0 ||
         send_timeout(sockfd, body_in, (int)strlen(body_in), 8) < 0) {
-        CloseSocket(sockfd);
+        http_close(sockfd);
         return -1;
     }
 
@@ -1372,7 +1536,7 @@ static int http_post_xml(const char *ip, int port, const char *path,
         }
     }
 
-    CloseSocket(sockfd);
+    http_close(sockfd);
     return final_header ? status : -1;
 }
 
@@ -1392,7 +1556,7 @@ static void http_delete(const char *ip, int port, const char *path) {
     snprintf(header, sizeof(header),
              "DELETE %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n", path, ip, port);
     send_timeout(sockfd, header, (int)strlen(header), 8);
-    CloseSocket(sockfd);
+    http_close(sockfd);
 }
 
 /* Normalises an absolute or relative ScanJobs Location value to a
@@ -1599,14 +1763,14 @@ static BOOL download_next_document(const char *ip, int port,
              "GET %s/NextDocument HTTP/1.1\r\nHost: %s:%d\r\n"
              "Connection: close\r\n\r\n", job_path, ip, port);
     if (send_timeout(sockfd, header, (int)strlen(header), 8) < 0) {
-        CloseSocket(sockfd);
+        http_close(sockfd);
         return FALSE;
     }
 
     outfile = Open((CONST_STRPTR)save_path, MODE_NEWFILE);
     if (!outfile) {
         printf("Could not create %s\n", save_path);
-        CloseSocket(sockfd);
+        http_close(sockfd);
         return FALSE;
     }
 
@@ -1694,7 +1858,7 @@ static BOOL download_next_document(const char *ip, int port,
             break;
     }
 
-    CloseSocket(sockfd);
+    http_close(sockfd);
     close_ok = Close(outfile);
     complete = io_ok && close_ok && header_done && status == 200 &&
                written > 0 &&
@@ -1748,7 +1912,7 @@ static void query_scanner_status(const char *ip, int port) {
 
     scanner_status_text[0] = '\0';
     build_escl_path("ScannerStatus", path, sizeof(path));
-    status = http_get(ip, port, path, response, sizeof(response));
+    status = http_get_follow(ip, port, path, response, sizeof(response));
     if (status == 200) {
         tag = strstr(response, "<pwg:State>");
         if (tag) {
@@ -1780,8 +1944,8 @@ static void query_capabilities(const char *ip, int port) {
     refresh_status_gadget();
 
     build_escl_path("ScannerCapabilities", path, sizeof(path));
-    status = http_get(ip, port, path,
-                      capabilities_xml, sizeof(capabilities_xml));
+    status = http_get_follow(ip, port, path,
+                             capabilities_xml, sizeof(capabilities_xml));
     if (status != 200) {
         printf("ScannerCapabilities failed (status %d)\n", status);
         return;
@@ -2780,6 +2944,7 @@ int main(void) {
     if (font) { CloseFont(font); font = NULL; }
 
     if (AslBase) CloseLibrary(AslBase);
+    tls_shutdown_library();
     CloseLibrary(SocketBase);
     CloseLibrary(GadToolsBase);
     CloseLibrary((struct Library *)GfxBase);
