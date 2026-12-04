@@ -1089,7 +1089,7 @@ static int tls_ready(void) {
         printf("This scanner needs HTTPS: install AmiSSL 5 (amisslmaster.library).\n");
         return 0;
     }
-    if (OpenAmiSSLTags(AMISSL_CURRENT_VERSION,
+    if (OpenAmiSSLTags(AMISSL_V3xx, /* any AmiSSL 5.x (5.1+), not just the SDK's latest */
                        AmiSSL_UsesOpenSSLStructs, TRUE,
                        AmiSSL_GetAmiSSLBase, (ULONG)&AmiSSLBase,
                        AmiSSL_GetAmiSSLExtBase, (ULONG)&AmiSSLExtBase,

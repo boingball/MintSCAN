@@ -4,7 +4,7 @@
 
 - HTTPS eSCL: a scanner that answers plain HTTP with a redirect to HTTPS
   on itself (Epson XP models gave "error 301") is now followed. MintSCAN
-  opens AmiSSL 5 only when a scanner asks for it, switches that scanner to
+  opens AmiSSL 5 (any 5.x release) only when a scanner asks for it, switches that scanner to
   HTTPS on the new port and saves it (TLS=1 in the Unit file). The
   scanner's self-signed certificate is not verified.
 
