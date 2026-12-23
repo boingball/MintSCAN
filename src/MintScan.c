@@ -42,6 +42,7 @@ typedef long ssize_t;
 #include "http_response.h"
 #include "mdns_endpoint.h"
 #include "escl_format.h"
+#include "jpeg_png.h"
 
 #define USED __attribute__((used))
 
@@ -73,8 +74,8 @@ static const char USED min_stack[] = "$STACK:131072";
 #define GAD_STATUS_DISPLAY   16
 #define GAD_BROWSE_BUTTON    17
 
-#define MINTSCAN_VERSION "1.2.0"
-static const char USED version_tag[] = "$VER: MintScan 1.1.1 (10.10.2026)";
+#define MINTSCAN_VERSION "1.2.1"
+static const char USED version_tag[] = "$VER: MintScan " MINTSCAN_VERSION " (23.12.2026)";
 
 /* Saved scanner profiles: ENV(ARC):MintSCAN/Unit0 .. Unit(MAX_UNITS-1),
    switched via GAD_UNIT_DROPDOWN - same Unit0-7 idea as MintPRINT's
@@ -255,7 +256,7 @@ static void refresh_model_gadget(void);
 
 static void redraw_output_box(void) {
     struct RastPort *rp;
-    int line_height, top, bottom, start_line, i;
+    int line_height, top, bottom, start_line, visible, i;
 
     if (!window) return;
 
@@ -267,7 +268,12 @@ static void redraw_output_box(void) {
 
     line_height = font->tf_YSize + 2;
     top = OUTPUT_TOP;
-    bottom = top + (MAX_OUTPUT_LINES * line_height) - 1;
+    /* A 256-line Workbench is too short for all the lines. Draw the ones
+       that fit, so the newest is always in view. */
+    visible = (window->Height - window->BorderBottom - 2 - top) / line_height;
+    if (visible > MAX_OUTPUT_LINES) visible = MAX_OUTPUT_LINES;
+    if (visible < 1) visible = 1;
+    bottom = top + (visible * line_height) - 1;
 
     SetAPen(rp, 1);
     RectFill(rp, OUTPUT_LEFT - 2, top - 2, OUTPUT_RIGHT + 2, top - 1);
@@ -278,8 +284,8 @@ static void redraw_output_box(void) {
     SetAPen(rp, 0);
     RectFill(rp, OUTPUT_LEFT, top, OUTPUT_RIGHT, bottom);
 
-    start_line = (output_line > MAX_OUTPUT_LINES) ? (output_line - MAX_OUTPUT_LINES) : 0;
-    for (i = 0; i < MAX_OUTPUT_LINES && (start_line + i) < output_line; i++) {
+    start_line = (output_line > visible) ? (output_line - visible) : 0;
+    for (i = 0; i < visible && (start_line + i) < output_line; i++) {
         int y = top + (i * line_height) + font->tf_Baseline;
         Move(rp, OUTPUT_LEFT, y);
         SetAPen(rp, 1);
@@ -1290,6 +1296,32 @@ static ssize_t recv_timeout(int sockfd, char *buf, int len, int timeout_secs) {
     return recv(sockfd, buf, len, 0);
 }
 
+/* A scanner only starts answering NextDocument when the page has been
+   scanned: a Brother MFC-J6930DW takes 7 seconds at 300 DPI, 8 for A3 and
+   19 at 600 DPI. Waits up to max_secs for the next bytes, a second at a
+   time so the window stays alive, then reads them. Returns like recv(). */
+static ssize_t recv_patient(int sockfd, char *buf, int len, int max_secs) {
+    int waited;
+
+    for (waited = 0; waited < max_secs; waited++) {
+        fd_set readfds;
+        struct timeval tv;
+        long ready;
+
+        drain_gui_events();
+        if (tls_ssl && sockfd == tls_fd && SSL_pending(tls_ssl) > 0) break;
+        FD_ZERO(&readfds);
+        FD_SET(sockfd, &readfds);
+        tv.tv_sec = 1;
+        tv.tv_usec = 0;
+        ready = WaitSelect(sockfd + 1, &readfds, NULL, NULL, &tv, NULL);
+        if (ready < 0) return -1;
+        if (ready > 0) break;
+        if (waited == 9) printf("Still scanning, please wait...\n");
+    }
+    return recv_timeout(sockfd, buf, len, 8);
+}
+
 /* send()'s write-side counterpart to recv_timeout() - MintPRINT's own
    ipp_client had exactly this gap once: connect() and recv() bounded,
    send() still a plain blocking call. A scanner that accepts a
@@ -1775,7 +1807,8 @@ static BOOL download_next_document(const char *ip, int port,
     }
 
     for (;;) {
-        ssize_t received = recv_timeout(sockfd, chunk, sizeof(chunk), 8);
+        ssize_t received = recv_patient(sockfd, chunk, sizeof(chunk),
+                                        header_done ? 30 : 180);
 
         if (received == 0) {
             orderly_close = TRUE;
@@ -1905,7 +1938,9 @@ static void refresh_model_gadget(void) {
 /* Query the advertised ScannerStatus endpoint. Failure is non-fatal;
    status text is cleared so stale state is never shown for a new scanner. */
 static void query_scanner_status(const char *ip, int port) {
-    char response[2048];
+    /* Lists recent jobs too: a Brother MFC-J6930DW passes 3 KB after a few
+       scans. Too big for the stack beside the rest. */
+    static char response[16384];
     char path[192];
     int status;
     char *tag, *end;
@@ -1997,29 +2032,25 @@ static BOOL source_uses_document_format_ext(const char *mime) {
     return ms_escl_has_format_value(scope, "scan:DocumentFormatExt", mime) != 0;
 }
 
-/* Prevent predictable HTTP 409s for PNG when this source advertises only
-   JPEG/PDF. Never silently create a JPEG and give it a .png extension.
-   An old scanner with no format list is left to handle the request. */
-static BOOL source_supports_selected_png(void) {
+/* Many scanners only make JPEG and PDF. FALSE when this source lists its
+   formats and PNG is not one of them; an old scanner with no format list
+   is asked anyway. */
+static BOOL source_may_send_png(void) {
     static char scoped[MAX_BUFFER];
     const char *scope;
     int known = 0;
 
-    if (format_index != 1 || !have_capabilities) return TRUE;
+    if (!have_capabilities) return TRUE;
     scoped[0] = '\0';
     extract_source_block(capabilities_xml, source_capability_tags[source_index],
                          scoped, sizeof(scoped));
     scope = scoped[0] ? scoped : capabilities_xml;
-    if (ms_escl_format_supported(scope, "image/png", &known) || !known)
-        return TRUE;
-    printf("PNG is not advertised for %s - select JPEG or PDF instead\n",
-           (char *)source_labels[source_index]);
-    return FALSE;
+    return ms_escl_format_supported(scope, "image/png", &known) || !known;
 }
 
-static void build_scan_settings_xml(char *buf, int buf_size) {
+static void build_scan_settings_xml(char *buf, int buf_size,
+                                    const char *mime) {
     int dpi = resolve_dpi();
-    const char *mime = format_mimes[format_index];
     const char *color_value = resolve_color_value();
     BOOL use_document_format_ext = source_uses_document_format_ext(mime);
     char format_ext[128];
@@ -2073,6 +2104,116 @@ static void build_scan_settings_xml(char *buf, int buf_size) {
         dpi, dpi);
 }
 
+/* ---- PNG from a scanner that only makes JPEG --------------------- */
+
+static int convert_read(void *ctx, unsigned char *buf, int len) {
+    return (int)Read(((BPTR *)ctx)[0], buf, len);
+}
+
+static int convert_write(void *ctx, const unsigned char *buf, int len) {
+    return write_file_all(((BPTR *)ctx)[1], (const char *)buf, len);
+}
+
+static void convert_progress(void *ctx, int percent) {
+    static int last;
+    (void)ctx;
+    if (percent < last) last = 0;
+    if (percent / 25 != last / 25 && percent < 100)
+        printf("Converting to PNG: %d%%\n", percent);
+    last = percent;
+    drain_gui_events();
+}
+
+/* Same drawer as path, so Rename() never has to cross disks. */
+static BOOL sibling_path(const char *path, const char *name,
+                         char *out, int out_size) {
+    int dirlen = (int)((char *)FilePart((STRPTR)path) - path);
+
+    if (dirlen >= out_size) return FALSE;
+    memcpy(out, path, (size_t)dirlen);
+    out[dirlen] = '\0';
+    return AddPart((STRPTR)out, (STRPTR)name, out_size) != 0;
+}
+
+/* The conversion failed: give the scan a free .jpg name and say where. */
+static void keep_jpeg(const char *temp, const char *path) {
+    char base[128], name[160], full[320];
+    char *dot;
+    int i;
+
+    strncpy(base, (char *)FilePart((STRPTR)path), sizeof(base) - 1);
+    base[sizeof(base) - 1] = '\0';
+    dot = strrchr(base, '.');
+    if (dot) *dot = '\0';
+    for (i = 0; i < 10; i++) {
+        BPTR lock;
+        if (i) snprintf(name, sizeof(name), "%.20s-%d.jpg", base, i);
+        else snprintf(name, sizeof(name), "%s.jpg", base);
+        if (!sibling_path(path, name, full, sizeof(full))) break;
+        lock = Lock((CONST_STRPTR)full, ACCESS_READ);
+        if (lock) {
+            UnLock(lock);
+            continue;
+        }
+        if (Rename((CONST_STRPTR)temp, (CONST_STRPTR)full)) {
+            printf("Your scan is safe as a JPEG: %s\n", full);
+            return;
+        }
+    }
+    printf("Your scan is safe as a JPEG: %s\n", temp);
+}
+
+/* path holds a JPEG; replaces it with a PNG of the same name. */
+static void convert_to_png(const char *path, int dpi, BOOL grey) {
+    struct ms_convert_io io;
+    BPTR files[2];
+    char temp[320];
+    const char *error = "could not open the files";
+
+    if (!sibling_path(path, "MintSCAN.tmp", temp, sizeof(temp))) {
+        printf("%s is a JPEG: its name is too long to convert\n", path);
+        return;
+    }
+    DeleteFile((CONST_STRPTR)temp);
+    if (!Rename((CONST_STRPTR)path, (CONST_STRPTR)temp)) {
+        printf("Could not convert: %s is still a JPEG\n", path);
+        return;
+    }
+    printf("The scanner sent a JPEG - converting to PNG...\n");
+    files[0] = Open((CONST_STRPTR)temp, MODE_OLDFILE);
+    files[1] = files[0] ? Open((CONST_STRPTR)path, MODE_NEWFILE) : (BPTR)0;
+    if (files[1]) {
+        io.ctx = files;
+        io.read = convert_read;
+        io.write = convert_write;
+        io.progress = convert_progress;
+        error = ms_jpeg_to_png(&io, dpi, grey);
+        if (!Close(files[1]) && !error) error = "could not finish the PNG";
+    }
+    if (files[0]) Close(files[0]);
+    if (error) {
+        printf("PNG conversion failed: %s\n", error);
+        if (files[1]) DeleteFile((CONST_STRPTR)path);
+        keep_jpeg(temp, path);
+        return;
+    }
+    DeleteFile((CONST_STRPTR)temp);
+    printf("Saved PNG to %s\n", path);
+}
+
+/* What the scanner really sent: some answer a PNG request with a JPEG. */
+static int file_format(const char *path) {
+    unsigned char head[4];
+    LONG n = 0;
+    BPTR f = Open((CONST_STRPTR)path, MODE_OLDFILE);
+
+    if (f) {
+        n = Read(f, head, sizeof(head));
+        Close(f);
+    }
+    return ms_sniff_format(head, (int)n);
+}
+
 static void do_scan(void) {
     char xml[1024];
     char location[256];
@@ -2080,22 +2221,32 @@ static void do_scan(void) {
     char job_path[256];
     long bytes_written = 0;
     int status;
+    /* Read once: the window stays live while a scan runs. */
+    int wanted = format_index;
+    int dpi = resolve_dpi();
+    BOOL grey = strcmp(resolve_color_value(), "RGB24") != 0;
+    const char *mime = format_mimes[wanted];
+    BOOL saved;
 
     if (!scanner_host[0]) {
         printf("No scanner selected - use Discover first\n");
         return;
     }
-    if (!source_supports_selected_png()) return;
+    if (wanted == 1 && !source_may_send_png()) mime = format_mimes[0];
 
-    build_scan_settings_xml(xml, sizeof(xml));
-
-    printf("Starting scan job...\n");
     build_escl_path("ScanJobs", jobs_path, sizeof(jobs_path));
-    status = http_post_xml(scanner_host, scanner_port, jobs_path, xml,
-                           location, sizeof(location));
-    if (status != 201 || !location[0]) {
-        if (status == 409 && format_index == 1)
-            printf("Scanner rejected PNG settings - check its advertised formats\n");
+    for (;;) {
+        build_scan_settings_xml(xml, sizeof(xml), mime);
+        printf("Starting scan job...\n");
+        location[0] = '\0';
+        status = http_post_xml(scanner_host, scanner_port, jobs_path, xml,
+                               location, sizeof(location));
+        if (status == 201 && location[0]) break;
+        if (mime == format_mimes[1] && status >= 400 && status < 500) {
+            printf("The scanner refused PNG (%d) - trying JPEG\n", status);
+            mime = format_mimes[0];
+            continue;
+        }
         query_scanner_status(scanner_host, scanner_port);
         if (scanner_status_text[0]) {
             printf("ScanJobs failed (status %d) - scanner reports: %s\n", status, scanner_status_text);
@@ -2109,14 +2260,28 @@ static void do_scan(void) {
     printf("Job created: %s\n", job_path);
 
     printf("Downloading to %s...\n", savepath_buffer);
-    if (download_next_document(scanner_host, scanner_port, job_path,
-                                savepath_buffer, &bytes_written)) {
-        printf("Saved %ld bytes to %s\n", bytes_written, savepath_buffer);
-    } else {
+    saved = download_next_document(scanner_host, scanner_port, job_path,
+                                   savepath_buffer, &bytes_written);
+    if (saved)
+        printf("Received %ld bytes\n", bytes_written);
+    else
         printf("Scan failed\n");
-    }
 
     http_delete(scanner_host, scanner_port, job_path);
+
+    if (saved) {
+        static const char codes[] = "JPD";
+        int got = file_format(savepath_buffer);
+
+        if (wanted == 1 && got == 'J')
+            convert_to_png(savepath_buffer, dpi, grey);
+        else if (got && got != codes[wanted])
+            printf("Note: the scanner sent %s, not %s\n",
+                   got == 'J' ? "JPEG" : got == 'P' ? "PNG" : "PDF",
+                   (char *)format_labels[wanted]);
+        else
+            printf("Saved to %s\n", savepath_buffer);
+    }
 }
 
 static void do_discover(void) {
