@@ -2,7 +2,7 @@ Short:        eSCL/AirScan scanning application
 Author:       Darren Banfi (boingball)
 Uploader:     boingball@gmail.com
 Type:         gfx/misc
-Version:      1.2.0
+Version:      1.2.1
 Requires:     68000+; AmigaOS 3.0+; TCP/IP stack with bsdsocket.library
 Architecture: m68k-amigaos >= 3.0.0
 
@@ -35,7 +35,8 @@ Features
   - Manual IPv4 and optional port Query
   - Scanner make/model and top-level state display
   - Flatbed or feeder, RGB/Grayscale/B&W, 100-600 DPI
-  - JPEG, PNG or PDF output; A4, Letter, Legal or A3 regions
+  - JPEG, PNG or PDF output (JPEG is converted when the scanner has no
+    PNG); A4, Letter, Legal or A3 regions
   - Source-scoped colour and DPI capability validation
   - Eight saved scanner profiles (Unit0 to Unit7)
   - ASL save requester plus direct AmigaDOS path entry
@@ -75,8 +76,8 @@ Quick start
 
 Saved profiles live in ENV:MintSCAN/Unit0-Unit7 and matching ENVARC: files.
 
-Use `File > About MintSCAN...` for version and project details. `Help > MintSCAN Help...`
-opens the supplied AmigaGuide manual when MultiView or AmigaGuide is installed.
+The File menu has About MintSCAN. The Help menu opens the supplied
+AmigaGuide manual when MultiView or AmigaGuide is installed.
 
 Limitations
 -----------
@@ -111,11 +112,15 @@ windows_escl_probe.py can capture a comparable transaction from a PC.
 License
 -------
 
-MIT License. See LICENSE in the archive.
+MIT License. See LICENSE in the archive. PNG files are written with zlib by
+Jean-loup Gailly and Mark Adler.
 
 History
 -------
 
+1.2.1  PNG with scanners that only make JPEG or PDF (converted on the
+       Amiga); 600 DPI and A3 scans no longer time out; Status and the
+       newest messages stay visible.
 1.2.0  Follows scanners that redirect to HTTPS (Epson XP "error 301")
        using AmiSSL 5.
 1.1.1  Cleaner scanner names in discovery lists and a compact status/output

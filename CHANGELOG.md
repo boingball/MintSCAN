@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.1 - 2026-12-23
+
+- PNG works with every scanner. Many only make JPEG and PDF: some refuse a
+  PNG request (Epson XP-345, "status 409", issue #8), others say yes and send
+  a JPEG (Brother MFC-J6930DW). MintSCAN now asks for a JPEG in that case and
+  converts it to a real PNG on the Amiga, a few rows at a time. If the
+  conversion cannot finish, the scan is kept as a JPEG. A Grayscale scan
+  makes a grey PNG.
+- Large scans no longer fail with "transfer incomplete". MintSCAN waited 8
+  seconds for the first byte; a 600 DPI A4 scan takes 19 on a MFC-J6930DW. It
+  now waits up to three minutes.
+- Status no longer goes blank after a few scans: the scanner's reply lists
+  recent jobs and had outgrown its buffer.
+- On a 256-line Workbench the message box shows the newest lines instead of
+  drawing them below the window.
+- MintSCAN says so when a scanner sends a different format from the one asked
+  for.
+- The version string inside the program matches the release again.
+
 ## 1.2.0 - 2026-12-04
 
 - HTTPS eSCL: a scanner that answers plain HTTP with a redirect to HTTPS

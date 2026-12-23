@@ -14,7 +14,7 @@ DRAWER_ICON  := $(ART_DIR)/MintSCAN.info
 INSTALL_ICON := $(ART_DIR)/Install.info
 FOLDER_ICON  := $(ART_DIR)/MintSCANFolder.info
 
-.PHONY: all help check test-http test-mdns test-format check-art release clean
+.PHONY: all help check test-http test-mdns test-format test-png check-art release clean
 
 all: MintScan
 
@@ -25,8 +25,8 @@ help:
 	@echo "  make release   - build, validate art and stage the Aminet bundle"
 	@echo "  make clean"
 
-MintScan: src/MintScan.c src/escl_format.h src/http_response.c src/http_response.h src/mdns_endpoint.c src/mdns_endpoint.h
-	$(CC) $(CFLAGS) -Isrc -o $@ src/MintScan.c src/http_response.c src/mdns_endpoint.c -lamiga -lm
+MintScan: src/MintScan.c src/escl_format.h src/http_response.c src/http_response.h src/mdns_endpoint.c src/mdns_endpoint.h src/jpeg_png.c src/jpeg_png.h
+	$(CC) $(CFLAGS) -Isrc -o $@ src/MintScan.c src/http_response.c src/mdns_endpoint.c src/jpeg_png.c -lamiga -lz -lm
 
 $(TEST_DIR):
 	mkdir -p $(TEST_DIR)
@@ -43,7 +43,11 @@ test-format: | $(TEST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc -o $(TEST_DIR)/test_escl_format tests/test_escl_format.c
 	$(TEST_DIR)/test_escl_format
 
-check: test-http test-mdns test-format
+test-png: | $(TEST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc -o $(TEST_DIR)/test_jpeg_png tests/test_jpeg_png.c src/jpeg_png.c -lz
+	$(TEST_DIR)/test_jpeg_png
+
+check: test-http test-mdns test-format test-png
 
 # The release icons are real Amiga DiskObjects, not PNGs. Their type byte is
 # checked here so a tool icon can never be shipped as a drawer or installer
@@ -89,7 +93,7 @@ release: check MintScan check-art
 	cp $(DRAWER_ICON) release/MintSCAN.info
 	cp Aminet/MintSCAN.readme release/MintSCAN.readme
 	@echo
-	@echo "MintSCAN 1.2.0 release staged under release/:"
+	@echo "MintSCAN 1.2.1 release staged under release/:"
 	@echo "  Install / Install.info"
 	@echo "  MintSCAN.info"
 	@echo "  MintSCAN.readme"

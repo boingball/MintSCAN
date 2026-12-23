@@ -1,11 +1,11 @@
 @database MintSCAN.guide
-@$VER: MintSCAN.guide 1.2.0 (4.12.2026)
+@$VER: MintSCAN.guide 1.2.1 (23.12.2026)
 @author "MintSCAN project (boingball)"
 @(c) "Copyright (c) 2026 Darren Banfi (boingball). MIT License."
 @width 74
 
 @node Main "MintSCAN Help"
-@{b}MintSCAN 1.2.0@{ub}
+@{b}MintSCAN 1.2.1@{ub}
 
 Modern eSCL/AirScan network scanning for classic AmigaOS.
 
@@ -116,7 +116,7 @@ separate Activate step because MintSCAN has no background driver.
 @{b}Scan options@{ub}
 
 Source
-  Flatbed (Platen) or Feeder (ADF). Version 1.2.0 retrieves one page only;
+  Flatbed (Platen) or Feeder (ADF). Version 1.2.1 retrieves one page only;
   it does not loop through a multi-page feeder job.
 
 Colour
@@ -131,8 +131,10 @@ DPI
   reports the substitution.
 
 Format
-  JPEG, PNG or PDF. The scanner creates the file; MintSCAN does not decode
-  or convert it.
+  JPEG, PNG or PDF. The scanner creates the file. Many scanners cannot make
+  PNG: MintSCAN then takes a JPEG and converts it. That takes about a minute
+  for a mostly white 300 DPI colour A4 page on a 50 MHz 68030, longer for a
+  photograph and much longer on a 68000. JPEG is always the quickest.
 
 Size
   A4, Letter, Legal or A3. These are fixed request sizes. They are not yet
@@ -167,7 +169,7 @@ an IPv4 address, optionally followed by :port, and click Query in that case.
 Manual Query uses the conventional /eSCL resource root.
 
 HTTPS-only _uscans._tcp services are intentionally not displayed because
-1.2.0 cannot discover them yet.
+1.2.1 cannot discover them yet.
 
 @{"Back to contents" LINK Main}
 @endnode
@@ -189,7 +191,7 @@ Wi-Fi scanner receives one additional connection attempt.
 @endnode
 
 @node Limitations "Known limitations"
-@{b}Known limitations in 1.2.0@{ub}
+@{b}Known limitations in 1.2.1@{ub}
 
   * HTTPS only via a scanner's own redirect, and needs AmiSSL 5.
   * One page per scan; no multi-page ADF loop or duplex.
@@ -219,7 +221,7 @@ Wrong DPI or colour
 
 File will not open
   Check that the selected format matches the filename extension. MintSCAN
-  1.2.0 rejects incomplete transfers, but scanner firmware can still return
+  1.2.1 rejects incomplete transfers, but scanner firmware can still return
   a valid container containing bad image data.
 
 For difficult scanner firmware, run windows_escl_probe.py from the source
@@ -246,6 +248,14 @@ Do not include credentials or unrelated network configuration.
 @endnode
 
 @node History "Version history"
+@{b}1.2.1 - 23 December 2026@{ub}
+
+  * PNG works with scanners that only make JPEG or PDF: MintSCAN converts
+    the JPEG on the Amiga.
+  * 600 DPI and A3 scans no longer time out while the page is scanned.
+  * Status no longer goes blank after several scans.
+  * The newest messages are always in view on a 256-line screen.
+
 @{b}1.2.0 - 4 December 2026@{ub}
 
   * Scanners that redirect to HTTPS (Epson XP "error 301") are followed

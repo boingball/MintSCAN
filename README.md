@@ -16,9 +16,9 @@ Amiga. It is the scanning companion to
 [MintPRINT](https://github.com/boingball/MintPRINT): no PC scan server,
 vendor-specific Amiga driver, or system modification is required.
 
-## Version 1.2.0
+## Version 1.2.1
 
-Version 1.2.0 follows scanners that redirect to HTTPS (Epson XP models that showed "error 301"), using AmiSSL 5 when installed. 1.1.1 improved scanner discovery display and tightened the status/output panel layout.
+Version 1.2.1 makes PNG work with scanners that only produce JPEG and PDF, waits long enough for 600 DPI and A3 scans, and keeps Status and the newest messages in view. 1.2.0 follows scanners that redirect to HTTPS (Epson XP models that showed "error 301"), using AmiSSL 5 when installed. 1.1.1 improved scanner discovery display and tightened the status/output panel layout.
 
 The previous 1.1.0 release added and hardened:
 
@@ -63,8 +63,9 @@ supported yet.
 Use `File > About MintSCAN...` for version and project details. `Help > MintSCAN Help...`
 opens the AmigaGuide manual shipped beside the program.
 
-The scanner creates the JPEG, PNG, or PDF data; MintSCAN streams it unchanged
-to disk. A successful scan is only reported after the HTTP transfer and file
+The scanner creates the JPEG or PDF data and MintSCAN streams it unchanged to
+disk. If PNG is chosen and the scanner cannot make it, MintSCAN converts the
+scanner's JPEG on the Amiga (using zlib by Jean-loup Gailly and Mark Adler). A successful scan is only reported after the HTTP transfer and file
 close have completed.
 
 The full user guide is [docs/MintSCAN.guide](docs/MintSCAN.guide).
